@@ -1,7 +1,9 @@
-# pip install google-generativeai
-"""Gemini integration for generating the final study plan text."""
+"""LLM integration for generating the final study plan text."""
 
+import json
 import os
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 
 def _extract_profile_value(prompt, label, default_value):
@@ -50,57 +52,76 @@ def _build_mock_plan(prompt):
     )
 
 
+def _call_groq(prompt, api_key):
+    """Call Groq chat completions API and return generated text."""
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    payload = {
+        "model": "llama-3.1-8b-instant",
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are a precise and practical study-planning assistant.",
+            },
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.4,
+    }
+    body = json.dumps(payload).encode("utf-8")
+
+    request = Request(
+        url=url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urlopen(request, timeout=60) as response:
+            raw_text = response.read().decode("utf-8")
+    except HTTPError as exc:
+        try:
+            error_body = exc.read().decode("utf-8")
+        except Exception:
+            error_body = ""
+        return f"Groq API error {exc.code}: {error_body or str(exc)}"
+    except URLError as exc:
+        return f"Groq API network error: {str(exc)}"
+    except Exception as exc:
+        return f"Groq API error: {str(exc)}"
+
+    try:
+        data = json.loads(raw_text)
+        choices = data.get("choices") or []
+        if not choices:
+            return "Groq API error: No choices returned."
+
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+        return "Groq API error: Empty response content."
+    except Exception as exc:
+        return f"Groq API parse error: {str(exc)}"
+
+
 def generate_plan(prompt):
-    """Send the prompt to Gemini and return the generated study plan text."""
+    """Send the prompt to an available model provider and return study plan text."""
     # Validate prompt input early for cleaner failures.
     if not isinstance(prompt, str) or not prompt.strip():
         return "Error: Prompt is empty or invalid. Cannot generate a study plan."
 
-    # Read API key from environment variable.
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        # Preview fallback: allow full app demo even without Gemini credentials.
-        return _build_mock_plan(prompt)
+    # Priority 1: Groq key (new provider requested).
+    groq_api_key = os.environ.get("GROQ_API_KEY")
+    if groq_api_key:
+        return _call_groq(prompt, groq_api_key)
 
-    try:
-        import google.generativeai as genai
-    except ModuleNotFoundError:
-        return "Error: Missing dependency 'google-generativeai'. Install it and try again."
+    # Optional fallback: legacy Gemini key path, if set.
+    gemini_api_key = os.environ.get("GEMINI_API_KEY")
+    if gemini_api_key:
+        return "Error: GEMINI_API_KEY is set, but this build is configured for GROQ_API_KEY first."
 
-    # Configure Gemini with provided API key.
-    genai.configure(api_key=api_key)
-
-    # Try primary model first, then fallback for compatibility across accounts/regions.
-    model_names = ["gemini-2.0-flash", "gemini-1.5-flash"]
-    failures = []
-
-    for model_name in model_names:
-        try:
-            model = genai.GenerativeModel(model_name)
-            response = model.generate_content(prompt)
-
-            # Primary text extraction path.
-            response_text = getattr(response, "text", None)
-            if isinstance(response_text, str) and response_text.strip():
-                return response_text
-
-            # Secondary extraction path if SDK doesn't populate .text directly.
-            candidates = getattr(response, "candidates", None) or []
-            for candidate in candidates:
-                content = getattr(candidate, "content", None)
-                parts = getattr(content, "parts", None) or []
-                part_texts = []
-                for part in parts:
-                    text = getattr(part, "text", None)
-                    if isinstance(text, str) and text.strip():
-                        part_texts.append(text.strip())
-                if part_texts:
-                    return "\n\n".join(part_texts)
-
-            failures.append(f"{model_name}: Empty response text")
-        except Exception as exc:
-            failures.append(f"{model_name}: {str(exc)}")
-
-    # Return concise API detail so deployment debugging is actionable.
-    debug_detail = " | ".join(failures[:2]) if failures else "Unknown API failure"
-    return f"Gemini API error: {debug_detail}"
+    # Preview fallback: allow full app demo even without LLM credentials.
+    return _build_mock_plan(prompt)

@@ -14,15 +14,16 @@ st.set_page_config(
     layout="centered",
 )
 
-# Ensure planner can read API key from environment when secret is set in Streamlit Cloud.
-if "GEMINI_API_KEY" not in os.environ:
-    try:
-        secret_key = st.secrets.get("GEMINI_API_KEY")
-        if secret_key:
-            os.environ["GEMINI_API_KEY"] = secret_key
-    except Exception:
-        # If secrets are not configured yet, planner fallback logic will handle it.
-        pass
+# Ensure planner can read API keys from Streamlit Cloud secrets.
+for key_name in ("GROQ_API_KEY", "GEMINI_API_KEY"):
+    if key_name not in os.environ:
+        try:
+            secret_key = st.secrets.get(key_name)
+            if secret_key:
+                os.environ[key_name] = secret_key
+        except Exception:
+            # If secrets are not configured yet, planner fallback logic will handle it.
+            pass
 
 # Custom styling for a polished single-page app experience.
 st.markdown(
