@@ -1,5 +1,6 @@
 """Streamlit web app for generating personalized AI study plans."""
 
+import os
 import streamlit as st
 from profiler import build_profile
 from prompt_builder import build_prompt
@@ -12,6 +13,16 @@ st.set_page_config(
     page_icon="📚",
     layout="centered",
 )
+
+# Ensure planner can read API key from environment when secret is set in Streamlit Cloud.
+if "GEMINI_API_KEY" not in os.environ:
+    try:
+        secret_key = st.secrets.get("GEMINI_API_KEY")
+        if secret_key:
+            os.environ["GEMINI_API_KEY"] = secret_key
+    except Exception:
+        # If secrets are not configured yet, planner fallback logic will handle it.
+        pass
 
 # Custom styling for a polished single-page app experience.
 st.markdown(

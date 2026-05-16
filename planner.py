@@ -67,21 +67,40 @@ def generate_plan(prompt):
     except ModuleNotFoundError:
         return "Error: Missing dependency 'google-generativeai'. Install it and try again."
 
-    try:
-        # Configure Gemini client and select required model.
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel("gemini-2.0-flash")
+    # Configure Gemini with provided API key.
+    genai.configure(api_key=api_key)
 
-        # Send prompt to Gemini.
-        response = model.generate_content(prompt)
+    # Try primary model first, then fallback for compatibility across accounts/regions.
+    model_names = ["gemini-2.0-flash", "gemini-1.5-flash"]
+    failures = []
 
-        # Handle cases where response text is missing.
-        response_text = getattr(response, "text", None)
-        if not response_text:
-            return "Sorry, Gemini did not return a readable study plan. Please try again."
+    for model_name in model_names:
+        try:
+            model = genai.GenerativeModel(model_name)
+            response = model.generate_content(prompt)
 
-        return response_text
+            # Primary text extraction path.
+            response_text = getattr(response, "text", None)
+            if isinstance(response_text, str) and response_text.strip():
+                return response_text
 
-    except Exception:
-        # Friendly error message without raw traceback.
-        return "Sorry, we could not generate your study plan right now. Please try again in a moment."
+            # Secondary extraction path if SDK doesn't populate .text directly.
+            candidates = getattr(response, "candidates", None) or []
+            for candidate in candidates:
+                content = getattr(candidate, "content", None)
+                parts = getattr(content, "parts", None) or []
+                part_texts = []
+                for part in parts:
+                    text = getattr(part, "text", None)
+                    if isinstance(text, str) and text.strip():
+                        part_texts.append(text.strip())
+                if part_texts:
+                    return "\n\n".join(part_texts)
+
+            failures.append(f"{model_name}: Empty response text")
+        except Exception as exc:
+            failures.append(f"{model_name}: {str(exc)}")
+
+    # Return concise API detail so deployment debugging is actionable.
+    debug_detail = " | ".join(failures[:2]) if failures else "Unknown API failure"
+    return f"Gemini API error: {debug_detail}"
