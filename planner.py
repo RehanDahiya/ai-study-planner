@@ -54,6 +54,7 @@ def _build_mock_plan(prompt):
 
 def _call_groq(prompt, api_key):
     """Call Groq chat completions API and return generated text."""
+    api_key = (api_key or "").strip().strip('"').strip("'")
     url = "https://api.groq.com/openai/v1/chat/completions"
     payload = {
         "model": "llama-3.1-8b-instant",
@@ -74,6 +75,8 @@ def _call_groq(prompt, api_key):
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "AI-Study-Planner/1.0",
         },
         method="POST",
     )
@@ -86,6 +89,12 @@ def _call_groq(prompt, api_key):
             error_body = exc.read().decode("utf-8")
         except Exception:
             error_body = ""
+        if exc.code == 403 and "1010" in (error_body or ""):
+            return (
+                "Groq API error 403 (1010): Access denied by provider edge security. "
+                "Please verify key validity, account permissions, and try another provider "
+                "network/project key if this persists."
+            )
         return f"Groq API error {exc.code}: {error_body or str(exc)}"
     except URLError as exc:
         return f"Groq API network error: {str(exc)}"
